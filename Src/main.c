@@ -740,6 +740,11 @@ static void apply_product_input_settings(void)
     // then never arms on PWM.
     require_input_setting(&eepromBuffer.servo.dead_band, 35);
     require_input_setting(&eepromBuffer.disable_stick_calibration, 1);
+    // The stall and thermal cutoffs do not cancel a pending demag recovery or
+    // the timer-driven sine startup, so either could drive a thruster those
+    // cutoffs just stopped. Keep both off.
+    require_input_setting(&eepromBuffer.demag_comp, 0);
+    require_input_setting(&eepromBuffer.use_sine_start, 0);
 #endif
 }
 
