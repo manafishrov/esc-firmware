@@ -70,6 +70,7 @@ class InputSettingsTests(unittest.TestCase):
 #include "version.h"
 #include "targets.h"
 EEprom_t eepromBuffer;
+uint8_t demag_cut_shift;
 static EEprom_t stored;
 static uint8_t eeprom_settings_dirty;
 static unsigned writes;
@@ -92,6 +93,7 @@ void seed(void) {
     stored.version.major = VERSION_MAJOR;
     stored.version.minor = VERSION_MINOR;
     stored.brake_on_zero_throttle = 0; // Already valid; not a legacy repair case.
+    stored.demag_comp = 3; // Valid and enabled; the product policy turns it off.
     stored.bi_direction = 0;
     stored.input_type = DSHOT_IN;
     stored.disable_stick_calibration = 0;
@@ -103,7 +105,8 @@ static const size_t offsets[] = {
     offsetof(EEprom_t, input_type), offsetof(EEprom_t, bi_direction),
     offsetof(EEprom_t, servo.low_threshold), offsetof(EEprom_t, servo.high_threshold),
     offsetof(EEprom_t, servo.neutral), offsetof(EEprom_t, servo.dead_band),
-    offsetof(EEprom_t, disable_stick_calibration)
+    offsetof(EEprom_t, disable_stick_calibration), offsetof(EEprom_t, demag_comp),
+    offsetof(EEprom_t, use_sine_start)
 };
 int policy_offset(int i) { return offsets[i]; }
 int read_byte(int i) { return eepromBuffer.buffer[i]; }
@@ -136,7 +139,7 @@ void set_stored_dead_band(int value) { stored.servo.dead_band = value; }
         self.other.seed()
 
     def assert_policy(self):
-        for i, expected in enumerate((0, 1, 125, 125, 126, 35, 1)):
+        for i, expected in enumerate((0, 1, 125, 125, 126, 35, 1, 0, 0)):
             offset = self.product.policy_offset(i)
             self.assertEqual(self.product.read_byte(offset), expected)
             self.assertEqual(self.product.stored_byte(offset), expected)
@@ -160,7 +163,7 @@ void set_stored_dead_band(int value) { stored.servo.dead_band = value; }
 
     def test_unrelated_settings_are_preserved_byte_for_byte(self):
         before = [self.product.read_byte(i) for i in range(192)]
-        allowed = {self.product.policy_offset(i) for i in range(7)}
+        allowed = {self.product.policy_offset(i) for i in range(9)}
         self.product.boot()
         for i, expected in enumerate(before):
             if i not in allowed:
