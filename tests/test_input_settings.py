@@ -13,14 +13,14 @@ import subprocess
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[1] / "am32"
 
 
 def source(path):
     revision = os.environ.get("AM32_TEST_REVISION")
     if revision:
         return subprocess.check_output(
-            ["git", "-C", str(ROOT), "show", revision + ":" + path], text=True
+            ["git", "-C", str(ROOT), "show", revision + ":./" + path], text=True
         )
     return (ROOT / path).read_text()
 
