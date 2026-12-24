@@ -1,0 +1,5 @@
+# A board listed here has been tested on a Manafish thruster. Every other board
+# the engines can build is released as untested.
+name = "Skystars AM60 V2"
+engine = "am32"
+board = "SKYSTARS_AM60_V2_F421"
