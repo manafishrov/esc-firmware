@@ -27,7 +27,7 @@ Validation:
 ```sh
 python3 tests/test_current_calibration.py
 python3 tests/test_input_settings.py
-make -j"$(nproc)" f421
+make -C am32 -j"$(nproc)" f421
 ```
 
 Tests cover all ADC codes, raw telemetry units, encoding limits, and an unaffected

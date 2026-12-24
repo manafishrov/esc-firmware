@@ -75,7 +75,7 @@ No USB format, EEPROM layout, or app sensor-topology change is required.
 ```sh
 python3 tests/test_input_settings.py
 python3 tests/test_current_calibration.py
-make -j"$(nproc)" f421
+make -C am32 -j"$(nproc)" f421
 ```
 
 The input-settings tests compile the real EEPROM layout, load prefix, product
