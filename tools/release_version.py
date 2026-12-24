@@ -7,8 +7,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
-_NUMBER = r"(?:0|[1-9]\d*)"
-_TAG = re.compile(rf"v(?P<core>{_NUMBER}\.{_NUMBER}\.{_NUMBER})(?:-rc\.[1-9]\d*)?")
+_NUMBER = r"(?:0|[1-9][0-9]*)"
+_TAG = re.compile(rf"v(?P<core>{_NUMBER}\.{_NUMBER}\.{_NUMBER})(?:-rc\.[1-9][0-9]*)?")
 
 
 def release_version(tag: str, expected: str) -> str:

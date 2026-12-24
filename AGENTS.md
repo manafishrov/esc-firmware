@@ -27,7 +27,7 @@ ESC.
 
 ## Commands
 
-Needs Python 3.11 or later. Install the ARM toolchain once:
+Needs Python 3.11.4 or later. Install the ARM toolchain once:
 
 ```sh
 make -C am32 arm_sdk_install
@@ -39,6 +39,9 @@ python3 tools/build.py am32 --only AM60   # only matching boards
 python3 tools/build.py bluejay            # x86 Linux only
 python3 tools/package.py                  # needs every image
 ```
+
+Every build first removes that engine's earlier images, so package only after a
+full build of both.
 
 ASEM-51 runs only on x86 Linux. It also hangs under Docker's x86 emulation on
 ARM machines, which lacks the old `readdir` system call it uses. AIRBOT_V203
@@ -67,8 +70,8 @@ changes, at minimum run `git diff --check` and verify all local links.
   `../firmware`.
 - Treat linker script and Keil project changes in `am32/` as part of the
   firmware change; GCC and Keil builds must describe the same memory layout.
-- CI compares Bluejay with its official release while it is unmodified. Replace
-  that check deliberately with the first change to `bluejay/`.
+- `tools/images.py` compares Bluejay with its official release while it is
+  unmodified. Replace that check deliberately with the first change to `bluejay/`.
 - Do not push without being asked. CI builds on pushes and pull requests to
   `main`; version tags may publish release artifacts.
 

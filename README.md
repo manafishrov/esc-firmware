@@ -13,7 +13,7 @@ others are built but untested.
 
 ## Build
 
-Needs Python 3.11 or later. Images end up in `build/`.
+Needs Python 3.11.4 or later. Images end up in `build/`.
 
 ```sh
 make -C am32 arm_sdk_install              # once: the ARM toolchain

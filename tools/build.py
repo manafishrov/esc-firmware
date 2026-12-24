@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
 """Build ESC images into build/images/<engine>/<board>.bin.
 
-Each image is checked before it is written: it must carry its own board name and
-stay clear of the bootloader. A JSON file beside it records where it belongs in
-flash.
+Each build starts by removing the engine's earlier images, so no image from older
+source can end up in a release.
 """
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
-import json
 import os
 from pathlib import Path
 import platform
@@ -34,20 +32,13 @@ from tools.boards import (
     am32_boards,
     bluejay_boards,
 )
+from tools.images import check_hex_matches, check_image, image_from_hex
 
 BUILD = ROOT / "build"
 IMAGES = BUILD / "images"
 
 ASEM51_URL = "https://plit.de/asem-51/asem51-1.3-ELF.tar.gz"
 ASEM51_SHA256 = "5309ac4166d7c684efaa0a1c553daaccbefb51d297af5d1bff6154b3c50b91df"
-
-_AM32_NAME_SIZE = 32
-_AM32_VERSION_MAGIC = b"MANAESC1:"
-
-# Settings page and bootloader start, from bluejay/src/Modules/Codespace.asm.
-_BLUEJAY_FLASH = {"EFM8BB21": (0x1A00, 0x1C00), "EFM8BB51": (0x3000, 0xF000)}
-_BLUEJAY_SETTINGS_SIZE = 0x200
-_BLUEJAY_LAYOUT_TAG = 0x40
 
 
 def read_hex(text: str) -> dict[int, int]:
@@ -79,42 +70,11 @@ def read_hex(text: str) -> dict[int, int]:
     return memory
 
 
-def check_am32_image(image: bytes, board: Board, version: str) -> None:
-    """Refuse an AM32 image that names another board or another version."""
-    name = image[-_AM32_NAME_SIZE:].split(b"\0")[0].decode("ascii", "replace")
-    if name != board.name:
-        msg = f"{board.name}: image is for {name!r}"
-        raise ValueError(msg)
-    if image.count(_AM32_VERSION_MAGIC + version.encode("ascii") + b"\0") != 1:
-        msg = f"{board.name}: image does not report version {version}"
-        raise ValueError(msg)
-
-
-def bluejay_image(memory: dict[int, int], board: Board) -> bytes:
-    """Return the application and settings page, leaving out the bootloader."""
-    settings, bootloader = _BLUEJAY_FLASH[board.mcu]
-    end = settings + _BLUEJAY_SETTINGS_SIZE
-    if any(end <= address < bootloader for address in memory):
-        msg = f"{board.name}: image has data between its settings and bootloader"
-        raise ValueError(msg)
-    image = bytes(memory.get(address, 0xFF) for address in range(end))
-    tag = image[settings + _BLUEJAY_LAYOUT_TAG :][:16].decode("ascii", "replace")
-    if tag.strip() != f"#{board.name}#":
-        msg = f"{board.name}: image is for {tag.strip()!r}"
-        raise ValueError(msg)
-    return image
-
-
-def _write(board: Board, image: bytes, address: int) -> None:
+def _write(board: Board, image: bytes, version: str) -> None:
+    check_image(board, image, version)
     folder = IMAGES / board.engine
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{board.name}.bin").write_bytes(image)
-    details = {
-        "address": f"0x{address:08X}",
-        "size": len(image),
-        "sha256": hashlib.sha256(image).hexdigest(),
-    }
-    (folder / f"{board.name}.json").write_text(json.dumps(details) + "\n")
 
 
 def build_am32(boards: list[Board], version: str, jobs: int) -> None:
@@ -137,11 +97,8 @@ def build_am32(boards: list[Board], version: str, jobs: int) -> None:
         (binary,) = (AM32 / "obj").glob(f"AM32_{board.name}_[0-9]*.bin")
         image = binary.read_bytes()
         memory = read_hex(binary.with_suffix(".hex").read_text(encoding="ascii"))
-        check_am32_image(image, board, version)
-        if max(memory) + 1 - min(memory) != len(image):
-            msg = f"{board.name}: HEX and BIN files differ in size"
-            raise ValueError(msg)
-        _write(board, image, min(memory))
+        check_hex_matches(board, memory, image)
+        _write(board, image, version)
 
 
 def asem51() -> Path:
@@ -163,7 +120,7 @@ def asem51() -> Path:
     return executable
 
 
-def build_bluejay(boards: list[Board], jobs: int) -> None:
+def build_bluejay(boards: list[Board], version: str, jobs: int) -> None:
     """Build Bluejay images with ASEM-51."""
     executable = asem51()
 
@@ -185,7 +142,7 @@ def build_bluejay(boards: list[Board], jobs: int) -> None:
                 include=[BLUEJAY / "src" / "Settings"],
             )
             memory = read_hex(result.read_text(encoding="ascii"))
-        _write(board, bluejay_image(memory, board), 0)
+        _write(board, image_from_hex(board, memory), version)
 
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         list(pool.map(build, boards))
@@ -208,10 +165,9 @@ def main() -> None:
     boards = boards[part - 1 :: parts]
     if not boards:
         parser.error("no board matches")
-    if args.engine == "am32":
-        build_am32(boards, version, args.jobs)
-    else:
-        build_bluejay(boards, args.jobs)
+    shutil.rmtree(IMAGES / args.engine, ignore_errors=True)
+    build = build_am32 if args.engine == "am32" else build_bluejay
+    build(boards, version, args.jobs)
     print(f"Built {len(boards)} {args.engine} images")
 
 

@@ -13,67 +13,70 @@ import tarfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools.boards import ROOT, Board, all_boards, tested_boards
+from tools.images import FLASH, check_image
 
 SCHEMA_VERSION = 1
 
 
-def manifest_entry(
-    board: Board, images: Path, tested: dict[tuple[str, str], str]
-) -> dict[str, object]:
-    """Describe one image, after checking it against its build record."""
-    path = images / board.engine / f"{board.name}.bin"
-    details = json.loads(path.with_suffix(".json").read_text())
-    image = path.read_bytes()
-    if (
-        len(image) != details["size"]
-        or hashlib.sha256(image).hexdigest() != details["sha256"]
-    ):
-        msg = f"{board.name}: image changed after it was built"
-        raise ValueError(msg)
-    key = (board.engine, board.name)
-    return {
-        "board": board.name,
-        "name": tested.get(key),
-        "engine": board.engine,
-        "mcu": board.mcu,
-        "tested": key in tested,
-        "file": f"images/{board.engine}/{board.name}.bin",
-        **details,
-    }
-
-
-def build_manifest(
-    boards: list[Board],
-    images: Path,
-    version: str,
-    tested: dict[tuple[str, str], str],
-) -> dict[str, object]:
-    """Return the manifest, refusing missing, unexpected or misnamed boards."""
+def load_images(boards: list[Board], folder: Path, version: str) -> dict[Board, bytes]:
+    """Read and check every image, refusing missing or unexpected ones."""
     expected = {(board.engine, board.name) for board in boards}
-    built = {(path.parent.name, path.stem) for path in images.glob("*/*.bin")}
+    built = {(path.parent.name, path.stem) for path in folder.glob("*/*.bin")}
     if expected != built:
         missing = sorted(expected - built)
         extra = sorted(built - expected)
         msg = f"Image set is wrong: missing {missing}, unexpected {extra}"
         raise ValueError(msg)
-    if unknown := sorted(tested.keys() - expected):
+    images = {}
+    for board in sorted(boards):
+        image = (folder / board.engine / f"{board.name}.bin").read_bytes()
+        check_image(board, image, version)
+        images[board] = image
+    return images
+
+
+def image_file(board: Board) -> str:
+    """Return an image's path inside the bundle."""
+    return f"images/{board.engine}/{board.name}.bin"
+
+
+def build_manifest(
+    images: dict[Board, bytes], version: str, tested: dict[tuple[str, str], str]
+) -> dict[str, object]:
+    """Describe every image, so the ROV can match one to an ESC by board name."""
+    known = {(board.engine, board.name) for board in images}
+    if unknown := sorted(tested.keys() - known):
         msg = f"boards/ lists boards that are not built: {unknown}"
         raise ValueError(msg)
     return {
         "schemaVersion": SCHEMA_VERSION,
         "version": version,
-        "images": [manifest_entry(board, images, tested) for board in sorted(boards)],
+        "images": [
+            {
+                "board": board.name,
+                "name": tested.get((board.engine, board.name)),
+                "engine": board.engine,
+                "mcu": board.mcu,
+                "tested": (board.engine, board.name) in tested,
+                "file": image_file(board),
+                "address": f"0x{FLASH[board.mcu][0]:08X}",
+                "size": len(image),
+                "sha256": hashlib.sha256(image).hexdigest(),
+            }
+            for board, image in images.items()
+        ],
     }
 
 
-def write_bundle(manifest: dict[str, object], images: Path, output: Path) -> None:
+def write_bundle(
+    manifest: dict[str, object], images: dict[Board, bytes], output: Path
+) -> None:
     """Write a bundle whose bytes depend only on its contents."""
     files = {
         "LICENSE": (ROOT / "LICENSE").read_bytes(),
         "manifest.json": (json.dumps(manifest, indent=2) + "\n").encode(),
+        **{image_file(board): image for board, image in images.items()},
     }
-    for entry in manifest["images"]:
-        files[entry["file"]] = (images.parent / entry["file"]).read_bytes()
     folder = output.name.removesuffix(".tar.gz")
     output.parent.mkdir(parents=True, exist_ok=True)
     with (
@@ -94,13 +97,13 @@ def main() -> None:
     args = parser.parse_args()
     version = args.version or (ROOT / "VERSION").read_text().strip() + "-dev"
 
-    images = ROOT / "build" / "images"
     output = ROOT / "build" / f"manafish-esc-v{version}.tar.gz"
-    manifest = build_manifest(all_boards(), images, version, tested_boards())
+    images = load_images(all_boards(), ROOT / "build" / "images", version)
+    manifest = build_manifest(images, version, tested_boards())
     write_bundle(manifest, images, output)
     digest = hashlib.sha256(output.read_bytes()).hexdigest()
     output.with_name(output.name + ".sha256").write_text(f"{digest}  {output.name}\n")
-    print(f"{output.relative_to(ROOT)}: {len(manifest['images'])} images, {digest}")
+    print(f"{output.relative_to(ROOT)}: {len(images)} images, {digest}")
 
 
 if __name__ == "__main__":

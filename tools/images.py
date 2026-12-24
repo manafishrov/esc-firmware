@@ -1,0 +1,85 @@
+"""What a correct image looks like, checked when it is built and when it is packed."""
+
+from functools import cache
+import hashlib
+
+from .boards import ROOT, Board
+
+# Where each chip's image starts and ends. The bootloader lies before the start on
+# AM32 chips, and after the end on Bluejay chips.
+FLASH = {
+    "E230": (0x08001000, 0x08007C00),
+    "F031": (0x08001000, 0x08007C00),
+    "F051": (0x08001000, 0x08007C00),
+    "F421": (0x08001000, 0x08007C00),
+    "F415": (0x08001000, 0x0800F800),
+    "G031": (0x08001000, 0x0800F800),
+    "G071": (0x08001000, 0x0800F800),
+    "G431": (0x08001000, 0x0800F800),
+    "L431": (0x08001000, 0x0800F800),
+    "A153": (0x00004000, 0x0000E000),
+    "V203": (0x00001000, 0x0000F800),
+    # Application and settings page, from bluejay/src/Modules/Codespace.asm.
+    "EFM8BB21": (0x0000, 0x1C00),
+    "EFM8BB51": (0x0000, 0x3200),
+}
+
+_AM32_NAME_SIZE = 32
+_AM32_VERSION_MAGIC = b"MANAESC1:"
+_BLUEJAY_LAYOUT_TAG_FROM_END = 0x1C0
+
+
+@cache
+def official_bluejay() -> dict[str, str]:
+    """Return the checksum of every official image, by board name."""
+    path = ROOT / "tools" / "bluejay-v0.21.1-RC1.sha256"
+    lines = path.read_text(encoding="ascii").splitlines()
+    return {name: digest for digest, name in (line.split() for line in lines)}
+
+
+def check_image(board: Board, image: bytes, version: str) -> None:
+    """Refuse an image that is not exactly this board's, in this version."""
+    start, end = FLASH[board.mcu]
+    if len(image) != end - start:
+        msg = f"{board.name}: image has {len(image)} bytes, expected {end - start}"
+        raise ValueError(msg)
+    if board.engine == "am32":
+        name = image[-_AM32_NAME_SIZE:].split(b"\0")[0]
+        wanted = board.name.encode("ascii")
+        release = _AM32_VERSION_MAGIC + version.encode("ascii") + b"\0"
+        if image.count(release) != 1:
+            msg = f"{board.name}: image does not report version {version}"
+            raise ValueError(msg)
+    else:
+        name = image[-_BLUEJAY_LAYOUT_TAG_FROM_END :][:16].rstrip()
+        wanted = f"#{board.name}#".encode("ascii")
+    if name != wanted:
+        msg = f"{board.name}: image is for {name!r}"
+        raise ValueError(msg)
+    # Bluejay is still unmodified, so every image must equal the official one.
+    if board.engine == "bluejay" and (
+        hashlib.sha256(image).hexdigest() != official_bluejay().get(board.name)
+    ):
+        msg = f"{board.name}: image differs from the official Bluejay release"
+        raise ValueError(msg)
+
+
+def image_from_hex(board: Board, memory: dict[int, int]) -> bytes:
+    """Return a Bluejay image from its HEX contents, without the bootloader."""
+    _, end = FLASH[board.mcu]
+    bootloader = {"EFM8BB21": 0x1C00, "EFM8BB51": 0xF000}[board.mcu]
+    if any(end <= address < bootloader for address in memory):
+        msg = f"{board.name}: image has data between its settings and bootloader"
+        raise ValueError(msg)
+    return bytes(memory.get(address, 0xFF) for address in range(end))
+
+
+def check_hex_matches(board: Board, memory: dict[int, int], image: bytes) -> None:
+    """Refuse an AM32 image whose HEX file has other contents or another address."""
+    start, end = FLASH[board.mcu]
+    if min(memory) != start or max(memory) != end - 1:
+        msg = f"{board.name}: image is not linked at {start:#x}-{end:#x}"
+        raise ValueError(msg)
+    if any(image[address - start] != value for address, value in memory.items()):
+        msg = f"{board.name}: HEX and BIN files differ"
+        raise ValueError(msg)

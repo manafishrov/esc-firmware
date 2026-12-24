@@ -23,6 +23,8 @@ concurrency:
 
 env:
   VERSION: ${{ inputs.version }}
+  # am32/make/tools_install.mk downloads an archive without a version in its name.
+  TOOLCHAIN_SHA256: b639025fe631778bb1bd1cf6652efc18122812020288958b6c7e6464b5b9cee7
 
 jobs:
   test:
@@ -51,11 +53,14 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: am32/tools/linux
-          key: am32-toolchain-${{ runner.os }}-${{ hashFiles('am32/make/tools_install.mk') }}
+          key: am32-toolchain-${{ env.TOOLCHAIN_SHA256 }}
 
       - name: Install ARM toolchain
         if: steps.toolchain.outputs.cache-hit != 'true'
-        run: make -C am32 arm_sdk_install
+        run: |
+          make -C am32 arm_sdk_install
+          echo "$TOOLCHAIN_SHA256  am32/linux-tools.tar.gz" | sha256sum --check
+          rm am32/linux-tools.tar.gz
 
       - name: Build images
         run: python3 tools/build.py am32 --shard ${{ matrix.shard }}/4 ${VERSION:+--version "$VERSION"}
@@ -77,11 +82,6 @@ jobs:
 
       - name: Build images
         run: python3 tools/build.py bluejay
-
-      # Bluejay is still unmodified, so every image must equal the official one.
-      - name: Compare with the official release
-        working-directory: build/images/bluejay
-        run: sha256sum --check --quiet "$GITHUB_WORKSPACE/tests/fixtures/bluejay-v0.21.1-RC1.sha256"
 
       - name: Upload images
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
