@@ -23,7 +23,8 @@ concurrency:
 
 env:
   VERSION: ${{ inputs.version }}
-  # am32/make/tools_install.mk downloads an archive without a version in its name.
+  # The same archive that `make -C am32 arm_sdk_install` uses. Its name has no version.
+  TOOLCHAIN_URL: https://firmware.ardupilot.org/Tools/AM32-tools/linux-tools.tar.gz
   TOOLCHAIN_SHA256: b639025fe631778bb1bd1cf6652efc18122812020288958b6c7e6464b5b9cee7
 
 jobs:
@@ -58,9 +59,9 @@ jobs:
       - name: Install ARM toolchain
         if: steps.toolchain.outputs.cache-hit != 'true'
         run: |
-          make -C am32 arm_sdk_install
-          echo "$TOOLCHAIN_SHA256  am32/linux-tools.tar.gz" | sha256sum --check
-          rm am32/linux-tools.tar.gz
+          curl --fail --silent --show-error --location --output toolchain.tar.gz "$TOOLCHAIN_URL"
+          echo "$TOOLCHAIN_SHA256  toolchain.tar.gz" | sha256sum --check
+          tar --extract --gzip --file toolchain.tar.gz --directory am32
 
       - name: Build images
         run: python3 tools/build.py am32 --shard ${{ matrix.shard }}/4 ${VERSION:+--version "$VERSION"}

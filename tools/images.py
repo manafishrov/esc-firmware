@@ -2,6 +2,7 @@
 
 from functools import cache
 import hashlib
+import struct
 
 from .boards import ROOT, Board
 
@@ -24,6 +25,7 @@ FLASH = {
     "EFM8BB51": (0x0000, 0x3200),
 }
 
+_ARM_RAM = (0x20000000, 0x20010000)
 _AM32_NAME_SIZE = 32
 _AM32_VERSION_MAGIC = b"MANAESC1:"
 _BLUEJAY_LAYOUT_TAG_FROM_END = 0x1C0
@@ -49,6 +51,13 @@ def check_image(board: Board, image: bytes, version: str) -> None:
         release = _AM32_VERSION_MAGIC + version.encode("ascii") + b"\0"
         if image.count(release) != 1:
             msg = f"{board.name}: image does not report version {version}"
+            raise ValueError(msg)
+        # The V203 is the only chip without an ARM vector table.
+        stack, entry = struct.unpack_from("<II", image)
+        if board.mcu != "V203" and not (
+            _ARM_RAM[0] <= stack <= _ARM_RAM[1] and start <= entry < end and entry & 1
+        ):
+            msg = f"{board.name}: image starts at {entry:#x}, outside {start:#x}-{end:#x}"
             raise ValueError(msg)
     else:
         name = image[-_BLUEJAY_LAYOUT_TAG_FROM_END :][:16].rstrip()

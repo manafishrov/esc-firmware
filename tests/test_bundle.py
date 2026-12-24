@@ -4,6 +4,7 @@
 import hashlib
 import json
 from pathlib import Path
+import struct
 import sys
 import tarfile
 import tempfile
@@ -19,8 +20,8 @@ AM60 = boards.Board("am32", "SKYSTARS_AM60_V2_F421", "F421")
 BB21 = boards.Board("bluejay", "A_H_05", "EFM8BB21")
 
 
-def am32_image(name="SKYSTARS_AM60_V2_F421", version="3.0.0"):
-    body = b"code" + b"MANAESC1:" + version.encode() + b"\0"
+def am32_image(name="SKYSTARS_AM60_V2_F421", version="3.0.0", entry=0x08001101):
+    body = struct.pack("<II", 0x20003C00, entry) + b"MANAESC1:" + version.encode() + b"\0"
     return body.ljust(27648 - 32, b"\xff") + name.encode().ljust(32, b"\0")
 
 
@@ -81,6 +82,12 @@ class AM32ImageTests(unittest.TestCase):
     def test_refuses_a_truncated_image(self):
         with self.assertRaisesRegex(ValueError, "expected 27648"):
             images.check_image(AM60, am32_image()[-512:], "3.0.0")
+
+    def test_refuses_a_binary_linked_at_another_address(self):
+        for entry in (0x08000101, 0x08007C01, 0x08001100, 0xFFFFFFFF):
+            with self.subTest(entry=hex(entry)):
+                with self.assertRaisesRegex(ValueError, "image starts at"):
+                    images.check_image(AM60, am32_image(entry=entry), "3.0.0")
 
     def test_refuses_an_image_linked_over_the_bootloader(self):
         image = am32_image()
