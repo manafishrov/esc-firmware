@@ -4,7 +4,6 @@
 import hashlib
 import json
 from pathlib import Path
-import struct
 import sys
 import tarfile
 import tempfile
@@ -13,15 +12,15 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools import boards, build, images, package
+from tools import boards, images, package
 from tools.release_version import release_version
 
 AM60 = boards.Board("am32", "SKYSTARS_AM60_V2_F421", "F421")
 BB21 = boards.Board("bluejay", "A_H_05", "EFM8BB21")
 
 
-def am32_image(name="SKYSTARS_AM60_V2_F421", version="3.0.0", entry=0x08001101):
-    body = struct.pack("<II", 0x20003C00, entry) + b"MANAESC1:" + version.encode() + b"\0"
+def am32_image(name="SKYSTARS_AM60_V2_F421", version="3.0.0"):
+    body = b"code" + b"MANAESC1:" + version.encode() + b"\0"
     return body.ljust(27648 - 32, b"\xff") + name.encode().ljust(32, b"\0")
 
 
@@ -41,6 +40,14 @@ def official(*bluejay_images):
 def hex_record(address, kind, data=b""):
     record = bytes([len(data)]) + address.to_bytes(2, "big") + bytes([kind]) + data
     return ":" + (record + bytes([-sum(record) & 0xFF])).hex().upper() + "\n"
+
+
+def hex_file(image, start=0x08001000):
+    records = [hex_record(0, 4, (start >> 16).to_bytes(2, "big"))]
+    for offset in range(0, len(image), 128):
+        address = (start + offset) & 0xFFFF
+        records.append(hex_record(address, 0, image[offset : offset + 128]))
+    return "".join(records) + hex_record(0, 1)
 
 
 class BoardTests(unittest.TestCase):
@@ -82,12 +89,6 @@ class AM32ImageTests(unittest.TestCase):
     def test_refuses_a_truncated_image(self):
         with self.assertRaisesRegex(ValueError, "expected 27648"):
             images.check_image(AM60, am32_image()[-512:], "3.0.0")
-
-    def test_refuses_a_binary_linked_at_another_address(self):
-        for entry in (0x08000101, 0x08007C01, 0x08001100, 0xFFFFFFFF):
-            with self.subTest(entry=hex(entry)):
-                with self.assertRaisesRegex(ValueError, "image starts at"):
-                    images.check_image(AM60, am32_image(entry=entry), "3.0.0")
 
     def test_refuses_an_image_linked_over_the_bootloader(self):
         image = am32_image()
@@ -144,7 +145,7 @@ class HexTests(unittest.TestCase):
 
     def test_reads_extended_addresses(self):
         text = hex_record(0, 4, b"\x08\x00") + hex_record(0x1000, 0, b"\1\2") + self.END
-        self.assertEqual(build.read_hex(text), {0x08001000: 1, 0x08001001: 2})
+        self.assertEqual(images.read_hex(text), {0x08001000: 1, 0x08001001: 2})
 
     def test_refuses_damaged_files(self):
         good = hex_record(0, 0, b"\1\2")
@@ -152,7 +153,7 @@ class HexTests(unittest.TestCase):
         for text in (good, good[:-3] + "00\n" + self.END, good[1:] + self.END,
                      good[:-3] + "\n" + self.END, overlap):
             with self.subTest(text=text), self.assertRaises(ValueError):
-                build.read_hex(text)
+                images.read_hex(text)
 
 
 class ReleaseVersionTests(unittest.TestCase):
@@ -179,10 +180,12 @@ class BundleTests(unittest.TestCase):
         self.store(AM60, am32_image())
         self.store(BB21, self.bluejay)
 
-    def store(self, board, image):
+    def store(self, board, image, start=0x08001000):
         path = self.root / "images" / board.engine / f"{board.name}.bin"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(image)
+        if board.engine == "am32":
+            path.with_suffix(".hex").write_text(hex_file(image, start))
 
     def load(self, found=(AM60, BB21)):
         return package.load_images(list(found), self.root / "images", "3.0.0")
@@ -209,6 +212,12 @@ class BundleTests(unittest.TestCase):
         for image in (am32_image("SKYSTARS_KO60_F421"), am32_image(version="2.22.0")):
             self.store(AM60, image)
             with self.assertRaises(ValueError):
+                self.load()
+
+    def test_refuses_an_image_linked_at_another_address(self):
+        for start in (0x08000000, 0x08001400):
+            self.store(AM60, am32_image(), start)
+            with self.assertRaisesRegex(ValueError, "not linked"):
                 self.load()
 
     def test_refuses_a_tested_board_that_is_not_built(self):

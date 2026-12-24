@@ -2,7 +2,6 @@
 
 from functools import cache
 import hashlib
-import struct
 
 from .boards import ROOT, Board
 
@@ -25,7 +24,6 @@ FLASH = {
     "EFM8BB51": (0x0000, 0x3200),
 }
 
-_ARM_RAM = (0x20000000, 0x20010000)
 _AM32_NAME_SIZE = 32
 _AM32_VERSION_MAGIC = b"MANAESC1:"
 _BLUEJAY_LAYOUT_TAG_FROM_END = 0x1C0
@@ -37,6 +35,35 @@ def official_bluejay() -> dict[str, str]:
     path = ROOT / "tools" / "bluejay-v0.21.1-RC1.sha256"
     lines = path.read_text(encoding="ascii").splitlines()
     return {name: digest for digest, name in (line.split() for line in lines)}
+
+
+def read_hex(text: str) -> dict[int, int]:
+    """Return the bytes of an Intel HEX file by absolute address."""
+    memory: dict[int, int] = {}
+    base = 0
+    ended = False
+    for line in text.split():
+        record = bytes.fromhex(line.removeprefix(":"))
+        if ended or not line.startswith(":") or len(record) != record[0] + 5:
+            msg = "Malformed Intel HEX record"
+            raise ValueError(msg)
+        if sum(record) & 0xFF:
+            msg = "Intel HEX checksum mismatch"
+            raise ValueError(msg)
+        address, kind, data = int.from_bytes(record[1:3], "big"), record[3], record[4:-1]
+        if kind == 0:
+            for offset, value in enumerate(data):
+                if memory.setdefault(base + address + offset, value) != value:
+                    msg = "Intel HEX records overlap"
+                    raise ValueError(msg)
+        elif kind == 1:
+            ended = True
+        elif kind in (2, 4):
+            base = int.from_bytes(data, "big") << (4 if kind == 2 else 16)
+    if not ended:
+        msg = "Intel HEX has no end record"
+        raise ValueError(msg)
+    return memory
 
 
 def check_image(board: Board, image: bytes, version: str) -> None:
@@ -51,13 +78,6 @@ def check_image(board: Board, image: bytes, version: str) -> None:
         release = _AM32_VERSION_MAGIC + version.encode("ascii") + b"\0"
         if image.count(release) != 1:
             msg = f"{board.name}: image does not report version {version}"
-            raise ValueError(msg)
-        # The V203 is the only chip without an ARM vector table.
-        stack, entry = struct.unpack_from("<II", image)
-        if board.mcu != "V203" and not (
-            _ARM_RAM[0] <= stack <= _ARM_RAM[1] and start <= entry < end and entry & 1
-        ):
-            msg = f"{board.name}: image starts at {entry:#x}, outside {start:#x}-{end:#x}"
             raise ValueError(msg)
     else:
         name = image[-_BLUEJAY_LAYOUT_TAG_FROM_END :][:16].rstrip()

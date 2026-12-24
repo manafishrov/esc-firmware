@@ -13,7 +13,7 @@ import tarfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools.boards import ROOT, Board, all_boards, tested_boards
-from tools.images import FLASH, check_image
+from tools.images import FLASH, check_hex_matches, check_image, read_hex
 
 SCHEMA_VERSION = 1
 
@@ -29,8 +29,12 @@ def load_images(boards: list[Board], folder: Path, version: str) -> dict[Board, 
         raise ValueError(msg)
     images = {}
     for board in sorted(boards):
-        image = (folder / board.engine / f"{board.name}.bin").read_bytes()
+        path = folder / board.engine / f"{board.name}.bin"
+        image = path.read_bytes()
         check_image(board, image, version)
+        if board.engine == "am32":
+            linked = path.with_suffix(".hex").read_text(encoding="ascii")
+            check_hex_matches(board, read_hex(linked), image)
         images[board] = image
     return images
 

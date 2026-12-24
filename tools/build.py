@@ -32,42 +32,13 @@ from tools.boards import (
     am32_boards,
     bluejay_boards,
 )
-from tools.images import check_hex_matches, check_image, image_from_hex
+from tools.images import check_hex_matches, check_image, image_from_hex, read_hex
 
 BUILD = ROOT / "build"
 IMAGES = BUILD / "images"
 
 ASEM51_URL = "https://plit.de/asem-51/asem51-1.3-ELF.tar.gz"
 ASEM51_SHA256 = "5309ac4166d7c684efaa0a1c553daaccbefb51d297af5d1bff6154b3c50b91df"
-
-
-def read_hex(text: str) -> dict[int, int]:
-    """Return the bytes of an Intel HEX file by absolute address."""
-    memory: dict[int, int] = {}
-    base = 0
-    ended = False
-    for line in text.split():
-        record = bytes.fromhex(line.removeprefix(":"))
-        if ended or not line.startswith(":") or len(record) != record[0] + 5:
-            msg = "Malformed Intel HEX record"
-            raise ValueError(msg)
-        if sum(record) & 0xFF:
-            msg = "Intel HEX checksum mismatch"
-            raise ValueError(msg)
-        address, kind, data = int.from_bytes(record[1:3], "big"), record[3], record[4:-1]
-        if kind == 0:
-            for offset, value in enumerate(data):
-                if memory.setdefault(base + address + offset, value) != value:
-                    msg = "Intel HEX records overlap"
-                    raise ValueError(msg)
-        elif kind == 1:
-            ended = True
-        elif kind in (2, 4):
-            base = int.from_bytes(data, "big") << (4 if kind == 2 else 16)
-    if not ended:
-        msg = "Intel HEX has no end record"
-        raise ValueError(msg)
-    return memory
 
 
 def _write(board: Board, image: bytes, version: str) -> None:
@@ -96,9 +67,11 @@ def build_am32(boards: list[Board], version: str, jobs: int) -> None:
     for board in boards:
         (binary,) = (AM32 / "obj").glob(f"AM32_{board.name}_[0-9]*.bin")
         image = binary.read_bytes()
-        memory = read_hex(binary.with_suffix(".hex").read_text(encoding="ascii"))
-        check_hex_matches(board, memory, image)
+        linked = binary.with_suffix(".hex")
+        check_hex_matches(board, read_hex(linked.read_text(encoding="ascii")), image)
         _write(board, image, version)
+        # Packing needs it too: only the HEX file says where the image belongs.
+        shutil.copyfile(linked, IMAGES / board.engine / f"{board.name}.hex")
 
 
 def asem51() -> Path:
