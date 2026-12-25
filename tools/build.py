@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Build ESC images into build/images/<engine>/<board>.bin.
+
+Each build starts by removing the engine's earlier images, so no image from older
+source can end up in a release.
+"""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import io
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tools.asm51.assembler import assemble
+from tools.boards import (
+    AM32,
+    BLUEJAY,
+    BLUEJAY_PWM_KHZ,
+    ROOT,
+    Board,
+    am32_boards,
+    bluejay_boards,
+)
+from tools.images import check_hex_matches, check_image, image_from_hex, read_hex
+
+BUILD = ROOT / "build"
+IMAGES = BUILD / "images"
+
+ASEM51_URL = "https://plit.de/asem-51/asem51-1.3-ELF.tar.gz"
+ASEM51_SHA256 = "5309ac4166d7c684efaa0a1c553daaccbefb51d297af5d1bff6154b3c50b91df"
+
+
+def _write(board: Board, image: bytes, version: str) -> None:
+    check_image(board, image, version)
+    folder = IMAGES / board.engine
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{board.name}.bin").write_bytes(image)
+
+
+def build_am32(boards: list[Board], version: str, jobs: int) -> None:
+    """Build AM32 images with the toolchain from `make -C am32 arm_sdk_install`."""
+    # Make does not see a changed version, so never reuse earlier output.
+    shutil.rmtree(AM32 / "obj", ignore_errors=True)
+    subprocess.run(
+        [
+            "make",
+            "-C",
+            str(AM32),
+            f"-j{jobs}",
+            f"MANAFISH_RELEASE_VERSION={version}",
+            *(board.name for board in boards),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    for board in boards:
+        (binary,) = (AM32 / "obj").glob(f"AM32_{board.name}_[0-9]*.bin")
+        image = binary.read_bytes()
+        linked = binary.with_suffix(".hex")
+        check_hex_matches(board, read_hex(linked.read_text(encoding="ascii")), image)
+        _write(board, image, version)
+        # Packing needs it too: only the HEX file says where the image belongs.
+        shutil.copyfile(linked, IMAGES / board.engine / f"{board.name}.hex")
+
+
+def asem51() -> Path:
+    """Return the pinned ASEM-51 assembler, downloading it once."""
+    if platform.system() != "Linux" or platform.machine() not in ("x86_64", "i686"):
+        msg = "Bluejay builds need x86 Linux, because ASEM-51 only runs there"
+        raise SystemExit(msg)
+    folder = BUILD / "asem51"
+    executable = folder / "asem51" / "asem"
+    if not executable.is_file():
+        with urllib.request.urlopen(ASEM51_URL, timeout=60) as response:
+            archive = response.read()
+        if hashlib.sha256(archive).hexdigest() != ASEM51_SHA256:
+            msg = "ASEM-51 download does not match its pinned checksum"
+            raise SystemExit(msg)
+        with tarfile.open(fileobj=io.BytesIO(archive)) as package:
+            package.extractall(folder, filter="data")
+        executable.chmod(0o755)
+    return executable
+
+
+def build_bluejay(boards: list[Board], version: str, jobs: int) -> None:
+    """Build Bluejay images with ASEM-51."""
+    executable = asem51()
+
+    def build(board: Board) -> None:
+        layout, mcu, dead_time = board.name.split("_")
+        defines = {
+            "ESCNO": 27 if layout == "OA" else ord(layout) - ord("A") + 1,
+            "MCU_TYPE": {"H": 1, "X": 2}[mcu],
+            "DEADTIME": int(dead_time),
+            "PWM_FREQ": {24: 0, 48: 1, 96: 2}[BLUEJAY_PWM_KHZ],
+        }
+        with tempfile.TemporaryDirectory(prefix="bluejay-") as work:
+            result = assemble(
+                BLUEJAY / "src",
+                "Bluejay.asm",
+                defines,
+                executable,
+                work,
+                include=[BLUEJAY / "src" / "Settings"],
+            )
+            memory = read_hex(result.read_text(encoding="ascii"))
+        _write(board, image_from_hex(board, memory), version)
+
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        list(pool.map(build, boards))
+
+
+def main() -> None:
+    """Build one engine, or a part of it."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("engine", choices=("am32", "bluejay"))
+    parser.add_argument("--only", default="", help="regular expression for board names")
+    parser.add_argument("--shard", default="1/1", help="build part N of M, as N/M")
+    parser.add_argument("--version", help="defaults to VERSION with -dev added")
+    parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    args = parser.parse_args()
+
+    version = args.version or (ROOT / "VERSION").read_text().strip() + "-dev"
+    part, parts = (int(value) for value in args.shard.split("/"))
+    boards = am32_boards() if args.engine == "am32" else bluejay_boards()
+    boards = [board for board in boards if re.search(args.only, board.name)]
+    boards = boards[part - 1 :: parts]
+    if not boards:
+        parser.error("no board matches")
+    shutil.rmtree(IMAGES / args.engine, ignore_errors=True)
+    build = build_am32 if args.engine == "am32" else build_bluejay
+    build(boards, version, args.jobs)
+    print(f"Built {len(boards)} {args.engine} images")
+
+
+if __name__ == "__main__":
+    main()

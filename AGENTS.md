@@ -2,107 +2,111 @@
 
 ## Purpose
 
-Manafish-maintained fork of AM32 firmware for the ROV's brushless-motor ESCs.
-It receives DShot commands from `mcu-firmware`. The fork carries Manafish motor
-control, startup, current, temperature, and stall-protection behavior that
-upstream AM32 does not intend to merge.
+Firmware for the ROV's brushless-motor ESCs. The ESCs receive DShot commands
+from `mcu-firmware`. One release holds an image for every board that AM32 or
+Bluejay supports, and the ROV picks the image by the board name stored in each
+ESC.
 
-## Fork model
+## Structure
 
-- `origin` is `git@github.com:manafishrov/esc-firmware.git` and is the product
-  repository.
-- `upstream` is `https://github.com/am32-firmware/AM32.git` and is a source for
-  selectively imported fixes.
-- Manafish changes belong on this fork's `main`; they do not require upstream
-  acceptance.
-- `origin/manafish-changes` preserves the pre-consolidation branch name. New
-  product work belongs on branches from `main`.
-- Never reset Manafish history to upstream. Review upstream updates and merge
-  or cherry-pick them deliberately, then revalidate the affected targets.
-
-## Stack and structure
-
-- C firmware for ARM-based ESCs
-- GNU Arm Embedded toolchains and Make
-- `Src/` — shared firmware logic
-- `Inc/` — headers, targets, settings, and version
-- `Mcu/` — MCU-specific drivers, linker scripts, and startup code
-- `Keil_Projects/`, `MRS_Projects/` — vendor IDE projects
-- `*makefile.mk`, `make/`, `Makefile` — target definitions and build tooling
-- `obj/` — generated binaries
-
-The Manafish product target is `SKYSTARS_AM60_V2_F421`. Changes to shared F421
-code still need to compile for the full F421 family.
+- `am32/` — our fork of AM32: C, ARM chips. It carries Manafish motor control,
+  startup, current, temperature and stall protection that upstream does not
+  intend to merge.
+- `bluejay/` — Bluejay: 8051 assembly, EFM8 chips. Still unmodified. Do not
+  offer it for thrusters: its reversible mode has known problems and it lacks
+  the Manafish protections.
+- `boards/` — one file per board tested on a Manafish thruster. Other boards are
+  released as untested.
+- `tools/` — finds boards, builds and checks images, packs the release bundle.
+  `tools/asm51/` lets the free ASEM-51 assembler replace Keil.
+- `tests/` — host tests for the tools and for AM32 behavior.
+- `docs/` — Manafish notes on AM32 calibration and input settings.
+- `VERSION` — the one version for everything. The upstream versions inside
+  `am32/` and `bluejay/` stay as they are.
+- `build/` — generated output, never committed.
 
 ## Commands
 
-Install the pinned build toolchains once:
+Needs Python 3.11.4 or later. Install the ARM toolchain once:
 
 ```sh
-make arm_sdk_install
+make -C am32 arm_sdk_install
 ```
-
-Build the Manafish product, validate the F421 family, or list board targets:
 
 ```sh
-make product
-make -j"$(nproc)" f421
-make targets
+python3 tools/build.py am32               # every AM32 board
+python3 tools/build.py am32 --only AM60   # only matching boards
+python3 tools/build.py bluejay            # x86 Linux only
+python3 tools/package.py                  # needs every image
 ```
 
-Build a single target by using a name printed by `make targets`. Remove build
-outputs with `make clean`.
+Every build first removes that engine's earlier images, so package only after a
+full build of both.
+
+ASEM-51 runs only on x86 Linux. It also hangs under Docker's x86 emulation on
+ARM machines, which lacks the old `readdir` system call it uses. AIRBOT_V203
+needs a RISC-V compiler that only the Linux toolchain includes.
 
 ### Quality
 
-Before merging firmware changes (host tests need Python 3 and a native C compiler):
+Before merging (the tests need a native C compiler):
 
 ```sh
-python3 tests/test_current_calibration.py
-python3 tests/test_input_settings.py
-make -j"$(nproc)" f421
+python3 -m unittest discover -s tests
+python3 tools/build.py am32
 ```
 
-CI builds the full F421 family on Linux and the Manafish product target on
-Windows. For documentation-only changes, at minimum run `git diff --check` and
-verify all local links.
-
-`format.sh` rewrites C and header files in place; inspect its diff before
-keeping any formatting changes.
+CI builds and checks every image of both engines. For documentation-only
+changes, at minimum run `git diff --check` and verify all local links.
 
 ## Rules
 
-- Preserve the Manafish safety behavior in `Src/main.c`: back-EMF duty
+- Preserve the Manafish safety behavior in `am32/Src/main.c`: back-EMF duty
   limiting, startup duty caps, stall detection, and temperature lockout.
-- Coordinate DShot or telemetry behavior changes with `../mcu-firmware` and
-  any host-side consumers.
-- Treat linker script and Keil project changes as part of the firmware change;
-  GCC and Keil builds must describe the same memory layout.
-- Do not import upstream changes wholesale without reviewing conflicts against
-  Manafish motor-control behavior.
-- Do not add generated files from `obj/`.
+- An image must carry its own board name. Never loosen that check: the wrong
+  image has the wrong pins and dead time and can destroy the ESC.
+- Never include a bootloader in a released image.
+- Coordinate DShot, telemetry or manifest changes with `../mcu-firmware` and
+  `../firmware`.
+- Treat linker script and Keil project changes in `am32/` as part of the
+  firmware change; GCC and Keil builds must describe the same memory layout.
+- `tools/images.py` compares Bluejay with its official release while it is
+  unmodified. Replace that check deliberately with the first change to `bluejay/`.
 - Do not push without being asked. CI builds on pushes and pull requests to
   `main`; version tags may publish release artifacts.
+
+## Upstream updates
+
+Update one engine at a time, from an upstream release, on its own branch:
+
+```sh
+git fetch --no-tags https://github.com/am32-firmware/AM32.git refs/tags/<tag>
+git merge -X subtree=am32 FETCH_HEAD
+```
+
+For Bluejay use `https://github.com/bird-sanctuary/bluejay.git` and
+`subtree=bluejay`. For a single fix, use `git cherry-pick -x -X subtree=<folder>`.
+
+- Review motor-control changes even when nothing conflicts.
+- Merge these pull requests with a merge commit, never squash: squashing drops
+  the link to upstream and brings old conflicts back.
+- Never fetch upstream tags; they would mix with ours.
+- Do not reformat or reorganize inside `am32/` or `bluejay/`.
+- Retest the boards in `boards/` on hardware before a stable release.
 
 ## Releases
 
 **Never cut a release without being explicitly asked, and confirm the version
 and release notes back to the user before doing anything.**
 
-- AM32 releases use SemVer independently of the other Manafish firmware.
-- Bump `VERSION_MAJOR`, `VERSION_MINOR`, and `VERSION_PATCH` in
-  `Inc/version.h` to match `vX.Y.Z`.
-- Commit message: `chore(release): vX.Y.Z`.
-- Tag: `git tag vX.Y.Z` then `git push --tags`.
-- Pushing the tag triggers `.github/workflows/build.yml`, which validates the
-  tag against the header, builds `SKYSTARS_AM60_V2_F421`, attaches its `.hex`
-  and raw application `.bin` files, checksums, and updater manifest, and
-  creates a **draft** GitHub release.
-- Pre-releases use `vX.Y.Z-rc.N` and are automatically marked prerelease.
+- Releases use SemVer independently of upstream and the other Manafish firmware.
+- Set `VERSION` to `X.Y.Z`. Commit message: `chore(release): vX.Y.Z`.
+- Tag: `git tag vX.Y.Z` then `git push origin vX.Y.Z`. Pre-releases use
+  `vX.Y.Z-rc.N` with the same `VERSION` and are marked prerelease.
+- The tag triggers `.github/workflows/build.yml`, which builds every image and
+  creates a **draft** GitHub release with `manafish-esc-vX.Y.Z.tar.gz` and its
+  checksum. The bundle holds `manifest.json` and `images/`.
 - Quality gates above must pass before tagging.
-
-Workflow before tagging: confirm the bumped version with the user, confirm the
-release notes text, then commit, tag, and push.
 
 ## Commits
 
@@ -114,7 +118,7 @@ Use Conventional Commits with an imperative, lowercase subject:
 
 Types: `feat`, `fix`, `refactor`, `perf`, `docs`, `chore`, `ci`, `build`,
 `revert`. Useful scopes include `control`, `safety`, `startup`, `telemetry`,
-`f421`, `targets`, `build`, and `ci`.
+`am32`, `bluejay`, `boards`, `build`, and `ci`.
 
 ## Keep this file useful
 

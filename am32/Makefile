@@ -8,7 +8,6 @@ ECHO = echo
 
 # common variables
 IDENTIFIER := AM32
-MANAFISH_TARGET := SKYSTARS_AM60_V2_F421
 
 # Folders
 HAL_FOLDER := Mcu
@@ -70,11 +69,10 @@ has_can_suffix = $(findstring _CAN,$1)
 # find the SVD files
 $(foreach MCU,$(MCU_TYPES),$(eval SVD_$(MCU) := $(wildcard $(HAL_FOLDER_$(MCU))/*.svd)))
 
-.PHONY : clean all binary product $(foreach MCU,$(MCU_TYPES),$(call lc,$(MCU)))
+.PHONY : clean all binary $(foreach MCU,$(MCU_TYPES),$(call lc,$(MCU)))
 ALL_TARGETS := $(foreach MCU,$(MCU_TYPES),$(TARGETS_$(MCU)))
 .PHONY: $(ALL_TARGETS) targets arm_sdk_install
 all : $(ALL_TARGETS)
-product : $(MANAFISH_TARGET)
 
 # create targets for compiling one mcu type, eg "make f421"
 define CREATE_TARGET
