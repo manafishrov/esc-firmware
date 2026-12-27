@@ -7,75 +7,124 @@ on:
   pull_request:
     branches:
       - main
+  workflow_call:
+    inputs:
+      version:
+        description: Version to build, without the leading v
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  VERSION: ${{ inputs.version }}
+  # The same archive that `make -C am32 arm_sdk_install` uses. Its name has no version.
+  TOOLCHAIN_URL: https://firmware.ardupilot.org/Tools/AM32-tools/linux-tools.tar.gz
+  TOOLCHAIN_SHA256: b639025fe631778bb1bd1cf6652efc18122812020288958b6c7e6464b5b9cee7
 
 jobs:
-  build:
-    name: Build ${{ matrix.target }} (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: f421
-            artifact-name: AM32-F421-Linux
-            artifact-path: |
-              obj/*_F421_*.hex
-              obj/*_F421_*.bin
-          - os: windows-latest
-            target: product
-            artifact-name: AM32-product-Windows
-            artifact-path: |
-              obj/AM32_SKYSTARS_AM60_V2_F421_*.hex
-              obj/AM32_SKYSTARS_AM60_V2_F421_*.bin
+  test:
+    name: Test
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Test current calibration and input settings
-        if: runner.os == 'Linux'
-        run: |
-          python3 tests/test_current_calibration.py
-          python3 tests/test_input_settings.py
+      - name: Run tests
+        run: python3 -m unittest discover -s tests
+
+  am32:
+    name: Build AM32 (${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Cache ARM toolchain
+        id: toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: am32/tools/linux
+          key: am32-toolchain-${{ env.TOOLCHAIN_SHA256 }}
 
       - name: Install ARM toolchain
-        shell: bash
-        run: make arm_sdk_install
-
-      - name: Build target
-        shell: bash
-        env:
-          BUILD_TARGET: ${{ matrix.target }}
+        if: steps.toolchain.outputs.cache-hit != 'true'
         run: |
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            tools/windows/make/bin/make -j2 "$BUILD_TARGET"
-          else
-            make -j"$(nproc)" "$BUILD_TARGET"
-          fi
+          curl --fail --silent --show-error --location --output toolchain.tar.gz "$TOOLCHAIN_URL"
+          echo "$TOOLCHAIN_SHA256  toolchain.tar.gz" | sha256sum --check
+          tar --extract --gzip --file toolchain.tar.gz --directory am32
 
-      - name: Upload firmware binaries
+      - name: Build images
+        run: python3 tools/build.py am32 --shard ${{ matrix.shard }}/4 ${VERSION:+--version "$VERSION"}
+
+      - name: Upload images
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: ${{ matrix.artifact-name }}
-          path: ${{ matrix.artifact-path }}
+          name: images-am32-${{ matrix.shard }}
+          path: build/images
+          if-no-files-found: error
+          retention-days: 1
+
+  bluejay:
+    name: Build Bluejay
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Build images
+        run: python3 tools/build.py bluejay
+
+      - name: Upload images
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: images-bluejay
+          path: build/images
+          if-no-files-found: error
+          retention-days: 1
+
+  package:
+    name: Package
+    needs: [test, am32, bluejay]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Download images
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: images-*
+          path: build/images
+          merge-multiple: true
+
+      - name: Create bundle
+        run: python3 tools/package.py ${VERSION:+--version "$VERSION"}
+
+      - name: Upload bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: bundle
+          path: build/manafish-esc-v*
           if-no-files-found: error
           retention-days: 14
 
   ci:
     name: ci
     if: always()
-    needs:
-      - build
+    needs: package
     runs-on: ubuntu-latest
     steps:
-      - name: Require all builds
+      - name: Require the bundle
         env:
-          BUILD_RESULT: ${{ needs.build.result }}
-        run: test "$BUILD_RESULT" = success
+          RESULT: ${{ needs.package.result }}
+        run: test "$RESULT" = success

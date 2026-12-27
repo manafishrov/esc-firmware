@@ -13,14 +13,14 @@ import subprocess
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[1] / "am32"
 
 
 def source(path):
     revision = os.environ.get("AM32_TEST_REVISION")
     if revision:
         return subprocess.check_output(
-            ["git", "-C", str(ROOT), "show", revision + ":" + path], text=True
+            ["git", "-C", str(ROOT), "show", revision + ":./" + path], text=True
         )
     return (ROOT / path).read_text()
 
@@ -118,6 +118,12 @@ void disturb_policy(void) {
 }
 void seed_old_version(void) { stored.eeprom_version = EEPROM_VERSION - 1; }
 void set_stored_dead_band(int value) { stored.servo.dead_band = value; }
+// Settings are written in ascending order, so a power cut leaves the rest erased.
+void seed_half_written(void) { memset(&stored.buffer[5], 0xFF, sizeof stored - 5); }
+int dangerous_settings(void) {
+    return eepromBuffer.rc_car_reverse || !eepromBuffer.stuck_rotor_protection ||
+        eepromBuffer.use_hall_sensors || eepromBuffer.motor_poles != 14;
+}
 '''
         cfile = folder / "settings.c"
         cfile.write_text(harness)
@@ -143,6 +149,12 @@ void set_stored_dead_band(int value) { stored.servo.dead_band = value; }
             offset = self.product.policy_offset(i)
             self.assertEqual(self.product.read_byte(offset), expected)
             self.assertEqual(self.product.stored_byte(offset), expected)
+
+    def test_half_written_settings_are_replaced_by_defaults(self):
+        for library in self.targets.values():
+            library.seed_half_written()
+            library.boot()
+            self.assertFalse(library.dangerous_settings())
 
     def test_current_eeprom_is_normalized_and_saved_once(self):
         self.product.boot()
