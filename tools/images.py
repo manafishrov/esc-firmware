@@ -28,11 +28,14 @@ _AM32_NAME_SIZE = 32
 _AM32_VERSION_MAGIC = b"MANAESC1:"
 _BLUEJAY_LAYOUT_TAG_FROM_END = 0x1C0
 _BLUEJAY_SETTINGS_SIZE = 0x200
-# Bluejay settings we ship with other values, by offset in the settings page: the
-# official value, and ours.
-_BLUEJAY_SETTINGS = {
-    0x0B: (1, 3),  # rotation: normal, bidirectional. Thrusters run both ways.
-}
+# Thrusters run both ways, but Bluejay's rotation is 1 (normal) instead of 3
+# (bidirectional). It has that value in its settings, and in the code that loads
+# defaults when the settings are missing: `inc R0; mov @R0, #value` for the power
+# slope, PWM frequency, rotation and input polarity.
+_BLUEJAY_ROTATION_SETTING = 0x0B  # offset in the settings page
+_BLUEJAY_DEFAULTS = bytes.fromhex("087609 087630 087601 0876ff")
+_BLUEJAY_DEFAULTS_ROTATION = 8  # offset of the value in that code
+_NORMAL, _BIDIRECTIONAL = 1, 3
 
 
 @cache
@@ -72,21 +75,25 @@ def read_hex(text: str) -> dict[int, int]:
     return memory
 
 
-def _replace_settings(image: bytes, *, ours: bool) -> bytes:
+def _set_rotation(image: bytes, old: int, new: int) -> bytes:
     changed = bytearray(image)
-    start = len(image) - _BLUEJAY_SETTINGS_SIZE
-    for offset, (official, manafish) in _BLUEJAY_SETTINGS.items():
-        old, new = (official, manafish) if ours else (manafish, official)
-        if changed[start + offset] != old:
-            msg = f"Bluejay setting {offset:#x} is {changed[start + offset]}, not {old}"
+    code = bytearray(_BLUEJAY_DEFAULTS)
+    code[_BLUEJAY_DEFAULTS_ROTATION] = old
+    if image.count(code) != 1:
+        msg = f"Bluejay does not load rotation {old} by default"
+        raise ValueError(msg)
+    setting = len(image) - _BLUEJAY_SETTINGS_SIZE + _BLUEJAY_ROTATION_SETTING
+    for offset in (setting, image.index(code) + _BLUEJAY_DEFAULTS_ROTATION):
+        if changed[offset] != old:
+            msg = f"Bluejay has rotation {changed[offset]} at {offset:#x}, not {old}"
             raise ValueError(msg)
-        changed[start + offset] = new
+        changed[offset] = new
     return bytes(changed)
 
 
 def with_our_settings(image: bytes) -> bytes:
     """Return an official Bluejay image with the settings thrusters need."""
-    return _replace_settings(image, ours=True)
+    return _set_rotation(image, _NORMAL, _BIDIRECTIONAL)
 
 
 def check_image(board: Board, image: bytes, version: str) -> None:
@@ -111,7 +118,7 @@ def check_image(board: Board, image: bytes, version: str) -> None:
     # Bluejay is still unmodified, so apart from our settings every image must equal
     # the official one.
     if board.engine == "bluejay" and (
-        hashlib.sha256(_replace_settings(image, ours=False)).hexdigest()
+        hashlib.sha256(_set_rotation(image, _BIDIRECTIONAL, _NORMAL)).hexdigest()
         != official_bluejay().get(board.name)
     ):
         msg = f"{board.name}: image differs from the official Bluejay release"
