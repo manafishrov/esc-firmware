@@ -12,9 +12,10 @@ ESC.
 - `am32/` — our fork of AM32: C, ARM chips. It carries Manafish motor control,
   startup, current, temperature and stall protection that upstream does not
   intend to merge.
-- `bluejay/` — Bluejay: 8051 assembly, EFM8 chips. Still unmodified. Do not
-  offer it for thrusters: its reversible mode has known problems and it lacks
-  the Manafish protections.
+- `bluejay/` — Bluejay: 8051 assembly, EFM8 chips. Still unmodified; our settings
+  are applied to the finished images in `tools/images.py`. Every Bluejay board
+  stays untested until one has run on a thruster: its reversible mode has known
+  problems, and it lacks the Manafish protections, voltage and current.
 - `boards/` — one file per board tested on a Manafish thruster. Other boards are
   released as untested.
 - `tools/` — finds boards, builds and checks images, packs the release bundle.
@@ -70,8 +71,8 @@ changes, at minimum run `git diff --check` and verify all local links.
   `../firmware`.
 - Treat linker script and Keil project changes in `am32/` as part of the
   firmware change; GCC and Keil builds must describe the same memory layout.
-- `tools/images.py` compares Bluejay with its official release while it is
-  unmodified. Replace that check deliberately with the first change to `bluejay/`.
+- `tools/images.py` compares Bluejay with its official release, apart from our
+  settings, while it is unmodified. Replace that check deliberately with the first change to `bluejay/`.
 - Do not push without being asked. CI builds on pushes and pull requests to
   `main`; version tags may publish release artifacts.
 

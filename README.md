@@ -6,7 +6,7 @@ engines, and one release covers every board either of them supports:
 | Folder | Engine | Chips |
 | --- | --- | --- |
 | [`am32/`](am32) | Our fork of [AM32](https://github.com/am32-firmware/AM32), with motor protections for the ROV | ARM |
-| [`bluejay/`](bluejay) | [Bluejay](https://github.com/bird-sanctuary/bluejay), currently unmodified and not ready for thrusters | EFM8 (BLHeli_S ESCs) |
+| [`bluejay/`](bluejay) | [Bluejay](https://github.com/bird-sanctuary/bluejay), unmodified but set to run both ways, and not yet tested on a thruster | EFM8 (BLHeli_S ESCs) |
 
 Boards listed in [`boards/`](boards) have been tested on a Manafish thruster. All
 others are built but untested.

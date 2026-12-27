@@ -26,6 +26,7 @@ def am32_image(name="SKYSTARS_AM60_V2_F421", version="3.0.0"):
 
 def bluejay_memory(tag="#A_H_05#"):
     memory = {address: 0 for address in range(0x1000)}
+    memory[0x1A0B] = 1
     memory.update({0x1A40 + i: ord(c) for i, c in enumerate(tag.ljust(16))})
     memory.update({address: 0x55 for address in range(0x1C00, 0x1E00)})
     return memory
@@ -114,8 +115,17 @@ class BluejayImageTests(unittest.TestCase):
         image = images.image_from_hex(BB21, bluejay_memory())
         self.assertEqual(len(image), 0x1C00)
         self.assertNotIn(0x55, image)
+
+    def test_only_changes_the_rotation_setting(self):
+        image = images.image_from_hex(BB21, bluejay_memory())
+        ours = images.with_our_settings(image)
+        changed = {i: (a, b) for i, (a, b) in enumerate(zip(image, ours)) if a != b}
+        self.assertEqual(changed, {0x1A0B: (1, 3)})
         with official(image):
-            images.check_image(BB21, image, "3.0.0")
+            images.check_image(BB21, ours, "3.0.0")
+            # Shipped as it is, it would only turn a thruster one way.
+            with self.assertRaisesRegex(ValueError, "setting 0xb is 1, not 3"):
+                images.check_image(BB21, image, "3.0.0")
 
     def test_refuses_another_board(self):
         image = images.image_from_hex(BB21, bluejay_memory("#A_H_10#"))
@@ -123,7 +133,7 @@ class BluejayImageTests(unittest.TestCase):
             images.check_image(BB21, image, "3.0.0")
 
     def test_refuses_anything_but_the_official_image(self):
-        image = images.image_from_hex(BB21, bluejay_memory())
+        image = images.with_our_settings(images.image_from_hex(BB21, bluejay_memory()))
         for reference in (official(), official(b"other")):
             with reference, self.assertRaisesRegex(ValueError, "official"):
                 images.check_image(BB21, image, "3.0.0")
@@ -173,8 +183,9 @@ class BundleTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        self.bluejay = images.image_from_hex(BB21, bluejay_memory())
-        reference = official(self.bluejay)
+        released = images.image_from_hex(BB21, bluejay_memory())
+        self.bluejay = images.with_our_settings(released)
+        reference = official(released)
         reference.start()
         self.addCleanup(reference.stop)
         self.store(AM60, am32_image())

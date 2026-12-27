@@ -32,7 +32,13 @@ from tools.boards import (
     am32_boards,
     bluejay_boards,
 )
-from tools.images import check_hex_matches, check_image, image_from_hex, read_hex
+from tools.images import (
+    check_hex_matches,
+    check_image,
+    image_from_hex,
+    read_hex,
+    with_our_settings,
+)
 
 BUILD = ROOT / "build"
 IMAGES = BUILD / "images"
@@ -115,7 +121,7 @@ def build_bluejay(boards: list[Board], version: str, jobs: int) -> None:
                 include=[BLUEJAY / "src" / "Settings"],
             )
             memory = read_hex(result.read_text(encoding="ascii"))
-        _write(board, image_from_hex(board, memory), version)
+        _write(board, with_our_settings(image_from_hex(board, memory)), version)
 
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         list(pool.map(build, boards))

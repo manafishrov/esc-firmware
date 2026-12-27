@@ -27,6 +27,12 @@ FLASH = {
 _AM32_NAME_SIZE = 32
 _AM32_VERSION_MAGIC = b"MANAESC1:"
 _BLUEJAY_LAYOUT_TAG_FROM_END = 0x1C0
+_BLUEJAY_SETTINGS_SIZE = 0x200
+# Bluejay settings we ship with other values, by offset in the settings page: the
+# official value, and ours.
+_BLUEJAY_SETTINGS = {
+    0x0B: (1, 3),  # rotation: normal, bidirectional. Thrusters run both ways.
+}
 
 
 @cache
@@ -66,6 +72,23 @@ def read_hex(text: str) -> dict[int, int]:
     return memory
 
 
+def _replace_settings(image: bytes, *, ours: bool) -> bytes:
+    changed = bytearray(image)
+    start = len(image) - _BLUEJAY_SETTINGS_SIZE
+    for offset, (official, manafish) in _BLUEJAY_SETTINGS.items():
+        old, new = (official, manafish) if ours else (manafish, official)
+        if changed[start + offset] != old:
+            msg = f"Bluejay setting {offset:#x} is {changed[start + offset]}, not {old}"
+            raise ValueError(msg)
+        changed[start + offset] = new
+    return bytes(changed)
+
+
+def with_our_settings(image: bytes) -> bytes:
+    """Return an official Bluejay image with the settings thrusters need."""
+    return _replace_settings(image, ours=True)
+
+
 def check_image(board: Board, image: bytes, version: str) -> None:
     """Refuse an image that is not exactly this board's, in this version."""
     start, end = FLASH[board.mcu]
@@ -85,9 +108,11 @@ def check_image(board: Board, image: bytes, version: str) -> None:
     if name != wanted:
         msg = f"{board.name}: image is for {name!r}"
         raise ValueError(msg)
-    # Bluejay is still unmodified, so every image must equal the official one.
+    # Bluejay is still unmodified, so apart from our settings every image must equal
+    # the official one.
     if board.engine == "bluejay" and (
-        hashlib.sha256(image).hexdigest() != official_bluejay().get(board.name)
+        hashlib.sha256(_replace_settings(image, ours=False)).hexdigest()
+        != official_bluejay().get(board.name)
     ):
         msg = f"{board.name}: image differs from the official Bluejay release"
         raise ValueError(msg)
