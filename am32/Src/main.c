@@ -751,7 +751,9 @@ static void apply_product_input_settings(void)
 void loadEEpromSettings()
 {
     read_flash_bin(eepromBuffer.buffer, eeprom_address, sizeof(eepromBuffer.buffer));
-    if(eepromBuffer.eeprom_version < EEPROM_VERSION){
+    // Settings are written in ascending order, and auto_advance is the last one that
+    // is never 0xFF. If it is, power was lost on the way and the rest is not usable.
+    if(eepromBuffer.eeprom_version < EEPROM_VERSION || eepromBuffer.auto_advance == 0xFF){
       eepromBuffer.max_ramp = 100;              // 10.0% per ms (stored as value * 10)
       eepromBuffer.minimum_duty_cycle = 12;     // 6% (internal = stored*10, display = internal/2000*100)
       eepromBuffer.disable_stick_calibration = 0;
