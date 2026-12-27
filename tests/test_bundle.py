@@ -4,6 +4,7 @@
 import hashlib
 import json
 from pathlib import Path
+import struct
 import sys
 import tarfile
 import tempfile
@@ -19,8 +20,10 @@ AM60 = boards.Board("am32", "SKYSTARS_AM60_V2_F421", "F421")
 BB21 = boards.Board("bluejay", "A_H_05", "EFM8BB21")
 
 
-def am32_image(name="SKYSTARS_AM60_V2_F421", version="3.0.0"):
-    body = b"code" + b"MANAESC1:" + version.encode() + b"\0"
+def am32_image(
+    name="SKYSTARS_AM60_V2_F421", version="3.0.0", stack=0x20001000, entry=0x08001101
+):
+    body = struct.pack("<II", stack, entry) + b"MANAESC1:" + version.encode() + b"\0"
     return body.ljust(27648 - 32, b"\xff") + name.encode().ljust(32, b"\0")
 
 
@@ -88,6 +91,12 @@ class AM32ImageTests(unittest.TestCase):
         for version in ("2.22.0", "3.0.0-dev"):
             with self.assertRaisesRegex(ValueError, "version 3.0.0"):
                 images.check_image(AM60, am32_image(version=version), "3.0.0")
+
+    def test_refuses_an_image_that_cannot_start(self):
+        for fault in ({"stack": 0}, {"stack": 0x20010004}, {"entry": 0},
+                      {"entry": 0x08001100}, {"entry": 0x08000101}, {"entry": 0x08007C01}):
+            with self.subTest(fault), self.assertRaisesRegex(ValueError, "cannot start"):
+                images.check_image(AM60, am32_image(**fault), "3.0.0")
 
     def test_refuses_a_truncated_image(self):
         with self.assertRaisesRegex(ValueError, "expected 27648"):

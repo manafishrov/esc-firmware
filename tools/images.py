@@ -2,6 +2,7 @@
 
 from functools import cache
 import hashlib
+import struct
 
 from .boards import ROOT, Board
 
@@ -25,6 +26,7 @@ FLASH = {
 }
 
 _AM32_NAME_SIZE = 32
+_SRAM = (0x20000000, 0x20010000)
 _AM32_VERSION_MAGIC = b"MANAESC1:"
 _BLUEJAY_LAYOUT_TAG_FROM_END = 0x1C0
 _BLUEJAY_SETTINGS_SIZE = 0x200
@@ -108,6 +110,13 @@ def check_image(board: Board, image: bytes, version: str) -> None:
         release = _AM32_VERSION_MAGIC + version.encode("ascii") + b"\0"
         if image.count(release) != 1:
             msg = f"{board.name}: image does not report version {version}"
+            raise ValueError(msg)
+        # The bootloader starts an ARM image from its first two words.
+        stack, entry = struct.unpack_from("<II", image)
+        if board.mcu != "V203" and not (
+            _SRAM[0] < stack <= _SRAM[1] and start <= entry < end and entry & 1
+        ):
+            msg = f"{board.name}: image cannot start (stack {stack:#x}, entry {entry:#x})"
             raise ValueError(msg)
     else:
         name = image[-_BLUEJAY_LAYOUT_TAG_FROM_END :][:16].rstrip()
