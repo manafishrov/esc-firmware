@@ -3,10 +3,11 @@
   "extends": [
     "config:best-practices",
     ":semanticCommits",
-    ":dependencyDashboard"
+    ":disableDependencyDashboard"
   ],
   "timezone": "Europe/Oslo",
   "schedule": ["before 09:00 on monday"],
+  "platformAutomerge": false,
   "labels": ["dependencies"],
   "commitMessagePrefix": "chore(deps): ",
   "enabledManagers": ["github-actions"],
@@ -14,8 +15,7 @@
     {
       "matchManagers": ["github-actions"],
       "groupName": "github actions",
-      "automerge": true,
-      "platformAutomerge": true
+      "automerge": true
     }
   ]
 }
